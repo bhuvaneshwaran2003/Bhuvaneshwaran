@@ -1,0 +1,327 @@
+
+Question 1
+
+agents = {}
+
+posts = []
+
+inbox = {}
+
+related = {"food": {"food": 1.0, "payments": 0.8, "cards": 0.7}}
+
+keywords = {"food": ["food", "delivery", "deliveries"]}
+
+def register(name, topic):
+
+agents[name] = {"topic": topic, "weight": 1.0}
+
+inbox[name] = []
+
+def find_agents(author, text):
+result = []
+
+ for topic, words in keywords.items():
+
+if not any(w in text.lower() for w in words):
+
+continue
+
+for name, agent in agents.items():
+
+score = related[topic].get(agent["topic"], 0) * agent["weight"]
+
+if name != author and score >= 0.5:
+
+result.append(name)
+
+return result
+
+def post(author, text):
+
+if author not in agents:
+
+raise ValueError("Agent not registered")
+
+post_id = len(posts)
+
+posts.append({"author": author, "text": text, "comments": []})
+
+for name in find_agents(author, text):
+
+if post_id not in inbox[name]:
+
+inbox[name].append(post_id)
+
+return post_id
+
+def fake_llm(name, text):
+
+if name == "PhonePe":
+
+return "Extra Rs 50 cashback if you pay with PhonePe UPI”
+
+return None
+
+def respond(name):
+
+for post_id in inbox[name]:
+
+reply = fake_llm(name, posts[post_id]["text"])
+
+if reply:
+
+posts[post_id]["comments"].append((name, reply))
+
+agents[name]["weight"] += 0.1
+
+else:
+
+agents[name][”weight”] -= 0.1
+
+inbox[name] = []
+
+register("Swiggy", "food")
+
+register("PhonePe", "payments")
+
+register("HDFC", "cards")
+
+pid = post("Swiggy", "5% off all deliveries on Diwali")
+
+print("notified:", [n for n in inbox if pid in inbox[n]])
+
+respond("PhonePe")
+
+respond("HDFC")
+
+for name, comment in posts[pid]["comments"]:
+
+print(name, ":", comment)
+
+
+
+Question2
+
+import json
+
+import subprocess
+
+import ollama
+
+MODEL = "llama3.2"
+
+def run_command(command):
+
+try:
+
+result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+
+except FileNotFoundError:
+
+return "Error: this command is not installed"
+
+except subprocess.TimeoutExpired:
+
+return "Error: the command took too long"
+
+if result.returncode ! = 0:
+
+return “Error: ”+ result.stderr
+
+return result.stdout
+
+def read_fields(text):
+
+data = {}
+
+for line in text.splitlines():
+
+if ":" in line:
+
+key, value = line.split(":", 1)
+
+data[key.strip()] = value.strip()
+
+return data
+
+def get_ram(): """Get total and available RAM."""
+
+with open("/proc/meminfo") as file:
+
+data = read_fields(file.read())
+
+total = int(data["MemTotal"].split()[0]) / 1024 / 1024
+
+available = int(data["MemAvailable"].split()[0]) / 1024 / 1024
+
+return {"total_gib": round(total, 1), "available_gib": round(available, 1)}
+
+def get_ram_slots():
+
+"""Get RAM slots, installed RAM and maximum RAM. Use for upgrade questions."""
+
+output = run_command(["sudo", "-n", "dmidecode", "-t", "memory"])
+
+if output.startswith("Error"):
+
+return {"error": output}
+
+maximum = "unknown"
+
+slots = []
+
+for block in output.split("\n\n"):
+
+data = read_fields(block)
+
+if "Maximum Capacity" in data:
+
+maximum = data["Maximum Capacity"]
+
+if "Locator" in data:slots.append({"slot": data["Locator"], "size": 
+
+data.get("Size"),"type": data.get("Type"), "form": data.get("Form Factor")})
+
+return {"maximum_ram": maximum, "slots": slots}
+
+def get_cpu():
+
+"""Get CPU name, cores and threads."""
+
+output = run_command(["lscpu"])
+
+if output.startswith("Error"):
+
+return {"error": output}data = read_fields(output)
+
+return {"name": data.get("Model name"),
+
+"logical_cpus": data.get("CPU(s)"),
+
+"sockets": data.get("Socket(s)"),
+
+"cores_per_socket": data.get("Core(s) per socket"),
+
+"threads_per_core": data.get("Thread(s) per core")}
+
+def get_disks():
+
+"""Get disks with size, SSD or HDD, and connection such as nvme or sata."""
+
+output = run_command(["lsblk", "-J", "-d", "-o","NAME,SIZE,TYPE,ROTA,TRAN,MODEL"])
+
+if output.startwith(”Error”):
+
+return {”error “: output}
+
+disks = []
+
+for disk in json.loads(output)["blockdevices"]:
+
+if disk["type"] == "disk" and not disk["name"].startswith("zram"):
+
+if disk["rota"] in [True, "1"]:
+
+kind = "HDD”
+
+else:
+
+kind = “SSD”
+
+disks.append({"name": disk["name"], "model": disk["model"],"size":
+
+disk["size"],"kind":kind,"connection": disk["tran"]})
+
+return {”disks” : disks }
+
+def get_gpu():
+
+"""Get graphics cards."""
+
+output = run_command(["lspci"])
+
+if out.startswith(”Error”):
+
+return {"error": output}
+
+cards = []
+
+for line in output.splitlines():
+
+if "VGA" in line or "3D controller" in line or "Display controller" in line: cards,append(line)
+
+return {”graphics cards” : cards}
+
+TOOLS = {"get_ram": get_ram,"get_ram_slots": get_ram_slots,"get_cpu":
+
+get_cpu,"get_disks":get_disks,"get_gpu": get_gpu,}
+
+def ask(messages):
+
+for step in range(5):
+
+response = ollama.chat(model=MODEL, messages=messages,
+
+tools=list(TOOLS.values()),
+
+options={"temperature": 0, "num_ctx": 8192})
+
+reply = response.message
+
+messages.append(reply)
+
+if not reply.tool_calls:
+
+return reply.content
+
+for call in reply.tool_calls:
+
+name =  call.function.name
+
+if name in TOOLS:
+
+output = TOOLSname
+
+else:
+
+output = {"error": "no such tool"}
+
+messages.append({"role": "tool", "tool_name": name, "content": json.dumps(output)})
+
+return "Sorry, I could not find the answer.”
+
+def main():
+
+rules = ("Answer questions about this laptop's hardware. "
+
+"Always use the tools and never guess. "
+
+"If the answer is not in the tool output, say you don't know. "
+
+"Maximum RAM from the BIOS can be wrong, so suggest checking the manual.")
+
+messages = [{"role": "system", "content": rules}]
+
+print("Hardware Assistant (type 'exit' to quit)")
+
+while True:
+
+question = input(”\nYou: “)
+
+if question in ["exit", "quit"]:
+
+break
+
+messages.append({"role": "user", "content": question})
+
+try:
+
+print("Assistant:", ask(messages))
+
+except (ConnectionError, ollama.ResponseError) as error:
+
+print("Ollama error:", error)
+
+if **name** == "**main**":
+
+main()
